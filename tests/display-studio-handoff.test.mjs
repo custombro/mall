@@ -74,7 +74,10 @@ function mount({ draft, receipt, blocked = false, hydrate = true, clipboardFails
         if (id.endsWith("RouteDock")) return () => null;
         if (id.startsWith(".")) {
           let next = path.posix.normalize(path.posix.join(path.posix.dirname(name), id));
-          if (!path.extname(next)) next += ".ts";
+          if (!path.extname(next)) {
+            try { readFileSync(path.join(root, next + ".tsx")); next += ".tsx"; }
+            catch { next += ".ts"; }
+          }
           return load(next);
         }
         return require(id);
@@ -284,4 +287,23 @@ test("unapproved material, accessory and parts prices or stock cannot appear as 
     assert.match(source, /실재고 확인 전/);
     assert.doesNotMatch(source, /배포 확인 기준|DEPLOY_PARTS_ROOM_2026/);
   }
+});
+
+
+test("legacy my-account address renders the same genuine member and guest order lookup as order-check", () => {
+  const page = mount({ blocked: true });
+  const account = page.load("app/my/page.tsx");
+  const lookup = page.load("app/order-check/page.tsx");
+  const studio = page.load("lib/studio-links.ts").STUDIO_LINKS;
+  const myHtml = renderToStaticMarkup(account.default());
+  const lookupHtml = renderToStaticMarkup(lookup.default());
+  assert.equal(myHtml, lookupHtml);
+  for (const href of [studio.requests, studio.guestRequests, studio.support, "/qa#email"]) {
+    assert.ok(myHtml.includes('href="' + href + '"'), href);
+  }
+  assert.doesNotMatch(myHtml, /DEPLOY_MY_|href="\/storage"|href="\/workbench"|<form|<input|<button/);
+  assert.equal(account.metadata.robots.index, false);
+  assert.equal(account.metadata.alternates.canonical, "https://mall.custombro.org/order-check");
+  assert.equal(page.requests.length, 0);
+  assert.equal(page.local.writes.length + page.session.writes.length, 0);
 });
