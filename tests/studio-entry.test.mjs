@@ -294,3 +294,82 @@ test("existing destination query on support route is still verified", async () =
   assert.equal(response.headers.get("location"), null);
   assert.deepEqual(visited, [studio + "/api/service-status", studio + "/start", studio + "/studio?view=support"]);
 });
+
+
+test("fallback keeps the requested customer task instead of converting every task to display production", async () => {
+  const { gate } = load(async () => maintenance());
+  const cases = [
+    ["products", "상품 선택·제작 문의", "커스텀브로 상품 제작 문의", "관심 상품:", "/"],
+    ["keyring", "아크릴 키링 제작 문의", "커스텀브로 아크릴 키링 제작 문의", "키링 크기(mm):", "/acrylic-keyring"],
+    ["display", "맞춤 진열대 제작 문의", "커스텀브로 맞춤 진열대 제작 문의", "제품명:", "/display#display-inquiry"],
+    ["consultation", "제작 상담", "Custombro acrylic production inquiry", "제품명:", "/display#display-inquiry"],
+    ["requests", "기존 제작 요청·답변 확인", "커스텀브로 기존 제작 요청 확인", "기존 접수번호:", "/"],
+    ["guestRequests", "비회원 제작 요청 확인", "커스텀브로 비회원 제작 요청 확인", "기존 접수번호:", "/"],
+    ["support", "고객 문의·A/S", "커스텀브로 고객 문의·A/S", "문의·A/S 내용:", "/"],
+  ];
+  for (const [to, label, subject, field, back] of cases) {
+    const res = await gate.onRequest({ request: req("?to=" + to) });
+    const html = await res.text();
+    assert.equal(res.status, 200);
+    assert.ok(html.includes("<h2>" + label + "</h2>"), to);
+    const mail = html.match(/href="(mailto:[^"]+)"/);
+    assert.ok(mail, to);
+    const link = new URL(mail[1].replaceAll("&amp;", "&"));
+    assert.equal(link.pathname, "custombro365@gmail.com", to);
+    assert.equal(link.searchParams.get("subject"), subject, to);
+    assert.ok(link.searchParams.get("body").includes(field), to);
+    assert.ok(html.includes('href="' + back + '"'), to);
+    assert.doesNotMatch(html, /<form|<input|<script/);
+    assert.equal(res.headers.get("set-cookie"), null);
+    if (["requests", "guestRequests", "support"].includes(to)) {
+      assert.doesNotMatch(html, /href="\/display#display-inquiry"/);
+      assert.doesNotMatch(html, /이메일로 제작 문의<\/a>/);
+    }
+  }
+});
+
+for (const [purpose, label, subject, field] of [
+  ["hero", "한 병 진열대 상담", "커스텀브로 한 병 진열대 상담", "용기 크기(mm):"],
+  ["collection", "라인업·세트 진열대 상담", "커스텀브로 라인업 진열대 상담", "배열 순서:"],
+  ["exhibition", "박람회·팝업·매장 진열 상담", "커스텀브로 전시 진열대 상담", "행사 일정:"],
+  ["reorder", "기존 디자인 재주문·교체판 상담", "커스텀브로 재주문·교체판 상담", "교체할 부분:"],
+  ["partner", "브랜드·대행사 제작 파트너 상담", "커스텀브로 제작 파트너 상담", "반복 제작 조건:"],
+]) {
+  test("maintenance and destination failure preserve consultation purpose: " + purpose, async () => {
+    for (const mock of [
+      async () => maintenance(),
+      async (url) => String(url).endsWith("/api/service-status") ? siteStatus(false)
+        : String(url) === studio + "/start" ? available()
+        : new Response("Unavailable", { status: 503 }),
+    ]) {
+      const { gate } = load(mock);
+      const res = await gate.onRequest({ request: req("?to=consultation&purpose=" + purpose) });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("location"), null);
+      const html = await res.text();
+      assert.ok(html.includes("<h2>" + label + "</h2>"));
+      const mail = new URL(html.match(/href="(mailto:[^"]+)"/)[1].replaceAll("&amp;", "&"));
+      assert.equal(mail.searchParams.get("subject"), subject);
+      assert.ok(mail.searchParams.get("body").includes(field));
+      assert.doesNotMatch(html, /<form|<script/);
+    }
+  });
+}
+
+test("guest fallback warns against sending secret lookup codes", async () => {
+  const { gate } = load(async () => maintenance());
+  const res = await gate.onRequest({ request: req("?to=guestRequests") });
+  const html = await res.text();
+  assert.match(html, /비밀번호나 조회용 비밀 코드는 이메일에 적지 마세요/);
+  assert.match(html, /개인정보가 포함된 신분증·결제정보는 보내지 마세요/);
+});
+
+test("network failure preserves customer intent and does not falsely claim an accepted request", async () => {
+  const { gate } = load(async () => { throw new Error("network unavailable"); });
+  const res = await gate.onRequest({ request: req("?to=support") });
+  const html = await res.text();
+  assert.match(html, /연결 상태를 확인하지 못했습니다/);
+  assert.match(html, /이메일 앱이 열리며, 직접 발송해야/);
+  assert.match(html, /고객 문의·A\/S/);
+  assert.equal(res.headers.get("location"), null);
+});
