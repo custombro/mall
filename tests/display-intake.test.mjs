@@ -56,3 +56,19 @@ test('rejects contacts the private importer cannot consume while preserving mult
  const saved=f.database.prepare('SELECT brief_json,contact_json FROM display_inquiries').get();
  assert.equal(JSON.parse(saved.brief_json).notes,body.brief.notes);assert.deepEqual(JSON.parse(saved.contact_json),body.contact);f.database.close();
 });
+
+
+test('replayed import acknowledgement preserves the first persisted import timestamp',async(t)=>{
+ const f=fixture();try{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-11-30T01:00:00Z')});
+  const first=await (await intake({request:post(payload()),env:f.env})).json();
+  const ack={requestId:first.requestId,action:'mark_imported',importedReference:'sales_'+'a'.repeat(32)};
+  const send=(body)=>operations({request:new Request(origin+'/api/display-operations',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)}),env:f.env});
+  assert.equal((await send(ack)).status,200);
+  const read=()=>f.database.prepare('SELECT imported_reference,imported_at FROM display_inquiries WHERE id=?').get(first.requestId);
+  const saved=read();assert.equal(saved.imported_at,'2026-11-30T01:00:00.000Z');
+  t.mock.timers.setTime(new Date('2026-11-30T02:00:00Z').getTime());
+  assert.equal((await send(ack)).status,200);assert.deepEqual(read(),saved);
+  assert.equal((await send({...ack,importedReference:'sales_'+'b'.repeat(32)})).status,409);assert.deepEqual(read(),saved);
+ }finally{f.database.close();}
+});
