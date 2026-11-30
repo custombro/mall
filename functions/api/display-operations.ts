@@ -15,7 +15,7 @@ export async function onRequest({request,env}:IntakeContext):Promise<Response>{
       const existing=await configured.INQUIRIES_DB.prepare('SELECT imported_reference FROM display_inquiries WHERE id=?').bind(body.requestId).first<{imported_reference:string|null}>();
       if(!existing)throw new IntakeError(404,'접수 내역이 없습니다.');
       if(existing.imported_reference&&existing.imported_reference!==body.importedReference)throw new IntakeError(409,'이미 다른 상담 번호로 연결되었습니다.');
-      await configured.INQUIRIES_DB.prepare('UPDATE display_inquiries SET imported_reference=?,imported_at=? WHERE id=? AND (imported_reference IS NULL OR imported_reference=?)').bind(body.importedReference,new Date().toISOString(),body.requestId,body.importedReference).run();
+      await configured.INQUIRIES_DB.prepare('UPDATE display_inquiries SET imported_reference=?,imported_at=? WHERE id=? AND imported_reference IS NULL').bind(body.importedReference,new Date().toISOString(),body.requestId).run();
       const stored=await configured.INQUIRIES_DB.prepare('SELECT imported_reference FROM display_inquiries WHERE id=?').bind(body.requestId).first<{imported_reference:string}>();
       if(stored?.imported_reference!==body.importedReference)throw new IntakeError(409,'상담 연결 상태가 변경되었습니다. 다시 확인해 주세요.');
       return json({requestId:body.requestId,importedReference:stored.imported_reference,imported:true});
