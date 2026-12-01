@@ -307,3 +307,16 @@ test("legacy my-account address renders the same genuine member and guest order 
   assert.equal(page.requests.length, 0);
   assert.equal(page.local.writes.length + page.session.writes.length, 0);
 });
+
+
+test("homepage links the three public product guides and preserves the direct Studio entry gate", () => {
+  const page = mount();
+  const home = page.load("app/page.tsx").default();
+  const html = renderToStaticMarkup(home);
+  const studio = page.load("lib/studio-links.ts").STUDIO_LINKS;
+  for (const href of ["/acrylic-keyring", "/cosmetic-display", "/exhibition-display", studio.keyring, studio.display, studio.consultation, studio.products]) {
+    assert.ok(html.includes('href="' + href + '"'), href);
+  }
+  assert.match(html, /브랜드 굿즈 · 아크릴 키링/);
+  assert.equal(page.requests.length, 0);
+});
